@@ -1,0 +1,7 @@
+res://scripts/HittableProp3D.gd
+res://scripts/Hud.gd
+res://scripts/Main.gd
+res://scripts/Npc3D.gd
+res://scripts/Player3D.gd
+res://scripts/ValleyBuilder.gd
+res://scripts/VfxManager3D.gd
