@@ -1,10 +1,9 @@
 res://scripts/Hud.gd
-res://scripts/PlayerRig3D.gd
-res://scripts/Dragonslayer3D.gd
-res://scripts/Main3D.gd
-res://scripts/CameraRig.gd
-res://scripts/GameState.gd
 res://scripts/Main.gd
-res://scripts/Player3D.gd
+res://scripts/StageBuilder.gd
+res://scripts/StageDb.gd
+res://scripts/WorldMapPanel.gd
+res://scripts/EnemyDb.gd
+res://scripts/EnemyProjectile3D.gd
 res://scripts/VfxManager3D.gd
-res://tools/bake_tiles.gd
+res://scripts/Enemy3D.gd

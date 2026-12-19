@@ -135,6 +135,10 @@ func _ready() -> void:
 		map_panel.close()
 		travel_to(id)
 	)
+	hud.map_requested.connect(func():
+		if not state.ui_open and player.is_alive():
+			map_panel.open(stage_id, not _in_combat())
+	)
 
 	# 11) Vale de Godo is the first stage; every other one is built on arrival
 	_load_stage(StageDb.HOME, "")
@@ -410,7 +414,7 @@ func _spawn_next_wave() -> void:
 
 func _spawn_enemy(id: String, rank: String, pos: Vector3) -> Enemy3D:
 	var e := Enemy3D.new()
-	e.setup(id, int(StageDb.get_stage(stage_id)["tier"]), rank, player, state)
+	e.setup(id, int(StageDb.get_stage(stage_id)["tier"]), rank, player, state, vfx)
 	e.position = pos
 	e.died.connect(_on_enemy_died)
 	e.damaged.connect(_on_enemy_damaged)
@@ -431,7 +435,11 @@ func _on_enemy_summon(boss: Enemy3D, minion: String, amount: int) -> void:
 	state.toast_requested.emit("%s invoca reforços!" % boss.display_name, Color(0.95, 0.40, 0.36))
 	for i in amount:
 		_total_foes += 1
-		_spawn_enemy(minion, "", (valley as StageBuilder).find_enemy_spot(player.position, 5.0))
+		var spot := (valley as StageBuilder).find_enemy_spot(player.position, 5.0)
+		var spawned := _spawn_enemy(minion, "", spot)
+		vfx.spawn_cast_circle(spot, 1.15, boss._vfx_core, boss._vfx_edge, 0.70)
+		vfx.spawn_burst_particles(spot + Vector3(0.0, 0.5, 0.0), 8, boss._vfx_core, 0.09, 3.2, 3.5, 0.45)
+		spawned.alert()
 
 func _on_enemy_died(e: Enemy3D) -> void:
 	enemies.erase(e)

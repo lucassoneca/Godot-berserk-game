@@ -27,6 +27,8 @@ var _mat_patch: StandardMaterial3D
 var _mat_path: StandardMaterial3D
 var _mat_wall: StandardMaterial3D
 var _mat_snow: StandardMaterial3D
+var _mat_snow_cap: StandardMaterial3D
+var _mat_gold_trim: StandardMaterial3D
 var _mat_bone: StandardMaterial3D
 var _mat_steel: StandardMaterial3D
 var _mat_red: StandardMaterial3D
@@ -55,7 +57,7 @@ func build_room(id: String, run: DungeonRun, gate_from: String) -> void:
 	var is_boss := run.current == "chefe"
 	if is_boss:
 		half = Vector2(14.5, 9.5)
-	center_spawn = Vector3(0.0, 0.2, half.y - 2.0)
+	center_spawn = Vector3(0.0, 0.2, half.y - 2.6)
 	_reserve(center_spawn, 3.0)
 	_build_floor(0.0)
 	_build_room_shell()
@@ -78,7 +80,9 @@ func _begin(id: String, p_half: Vector2, p_seed: int) -> void:
 	if stage.has("path"):
 		_mat_path = _make_pixel_mat(Color(0.80, 0.77, 0.72), _tile_path(String(stage["path"])), Vector3.ONE * 0.32, 0.95)
 	_mat_wall = _tile_mat("wall", 0.34) if stage.has("wall") else _mat_cliff
-	_mat_snow = _make_pixel_mat(Color(0.86, 0.90, 0.96), _tile_path("neve"), Vector3.ONE * 0.26, 0.95)
+	_mat_snow = _make_pixel_mat(Color(0.86, 0.90, 0.96), _tile_path("neve"), Vector3.ONE * 0.24, 0.95)
+	_mat_snow_cap = _make_pixel_mat(Color(0.86, 0.91, 0.97), "", Vector3.ONE, 0.92, 0.0, false)
+	_mat_gold_trim = _make_pixel_mat(Color(0.62, 0.48, 0.22), "", Vector3.ONE, 0.55, 0.35, false)
 	_mat_bone = _make_pixel_mat(Color(0.78, 0.72, 0.60), "", Vector3.ONE, 0.9, 0.0, false)
 	_mat_steel = _make_pixel_mat(Color(0.52, 0.55, 0.60), "", Vector3.ONE, 0.42, 0.6, false)
 	_mat_red = _make_pixel_mat(Color(0.46, 0.09, 0.11), "", Vector3.ONE, 0.95, 0.0, false)
@@ -118,6 +122,9 @@ func _off_road(pos: Vector3, r: float) -> bool:
 	return true
 
 func _reserve_roads() -> void:
+	# Keep camera sightline completely clear in front of spawn so trees never hide Guts
+	_roads.append(Vector3(center_spawn.x, center_spawn.z, 2.4))
+	_roads.append(Vector3(center_spawn.x, center_spawn.z + 2.8, 2.5))
 	for g in gates:
 		# Nothing tall between the camera and whoever just arrived
 		var arrival: Vector3 = gate_spawns[g.payload["target"]]
@@ -203,18 +210,41 @@ func _add_cart(pos: Vector3) -> void:
 	hittable_props.append(cart)
 	_reserve(pos, 1.1)
 
+func _make_patch_mat(tex_path: String, tint: Color, uv_scale: float, shape_mode: float = 0.0, softness: float = 0.34) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = load("res://shaders/stage_patch.gdshader")
+	sm.set_shader_parameter("albedo_tex", _get_tile_texture(tex_path))
+	sm.set_shader_parameter("tint", tint)
+	sm.set_shader_parameter("uv_scale", uv_scale)
+	sm.set_shader_parameter("seed", rng.randf() * 20.0)
+	sm.set_shader_parameter("shape_mode", shape_mode)
+	sm.set_shader_parameter("softness", softness)
+	sm.set_shader_parameter("roughness_val", 0.95)
+	return sm
+
+func _blob_feathered(pos: Vector3, rx: float, rz: float, tex_path: String, tint: Color, uv_scale: float, y: float, rot_deg: float = 0.0, shape_mode: float = 0.0, softness: float = 0.36) -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(rx * 2.0, rz * 2.0)
+	mi.mesh = pm
+	mi.material_override = _make_patch_mat(tex_path, tint, uv_scale, shape_mode, softness)
+	mi.position = Vector3(pos.x, y, pos.z)
+	mi.rotation_degrees.y = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
 func _blob(pos: Vector3, r: float, mat: Material, y: float) -> void:
 	var mi := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = r
 	cm.bottom_radius = r
 	cm.height = 0.02
-	cm.radial_segments = rng.randi_range(7, 11)
+	cm.radial_segments = rng.randi_range(9, 13)
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = Vector3(pos.x, y, pos.z)
 	mi.rotation_degrees.y = rng.randf_range(0.0, 90.0)
-	mi.scale = Vector3(1.0, 1.0, rng.randf_range(0.6, 1.0))
+	mi.scale = Vector3(1.0, 1.0, rng.randf_range(0.65, 1.0))
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 
@@ -273,29 +303,30 @@ func _pool(pos: Vector3, rx: float, rz: float, style: String, type: String, orga
 	sm.set_shader_parameter("size", Vector2(rx, rz) * 2.0)
 	sm.set_shader_parameter("organic", organic)
 	sm.set_shader_parameter("seed", rng.randf() * 6.0)
+	sm.set_shader_parameter("mode_lava", 1.0 if style == "lava" else 0.0)
 	match style:
 		"sangue":
-			sm.set_shader_parameter("deep_color", Color(0.20, 0.015, 0.03))
-			sm.set_shader_parameter("shallow_color", Color(0.48, 0.05, 0.07))
-			sm.set_shader_parameter("foam_color", Color(0.78, 0.26, 0.26))
-			sm.set_shader_parameter("glow", 0.10)
+			sm.set_shader_parameter("deep_color", Color(0.16, 0.015, 0.025))
+			sm.set_shader_parameter("shallow_color", Color(0.42, 0.055, 0.065))
+			sm.set_shader_parameter("foam_color", Color(0.60, 0.17, 0.16))
+			sm.set_shader_parameter("glow", 0.06)
 			sm.set_shader_parameter("speed", 0.022)
 		"pantano":
 			sm.set_shader_parameter("deep_color", Color(0.06, 0.10, 0.08))
-			sm.set_shader_parameter("shallow_color", Color(0.17, 0.25, 0.15))
-			sm.set_shader_parameter("foam_color", Color(0.42, 0.50, 0.28))
-			sm.set_shader_parameter("speed", 0.012)
+			sm.set_shader_parameter("shallow_color", Color(0.16, 0.25, 0.16))
+			sm.set_shader_parameter("foam_color", Color(0.32, 0.42, 0.24))
+			sm.set_shader_parameter("speed", 0.015)
 		"lava":
-			sm.set_shader_parameter("deep_color", Color(0.46, 0.06, 0.01))
-			sm.set_shader_parameter("shallow_color", Color(1.0, 0.40, 0.06))
-			sm.set_shader_parameter("foam_color", Color(1.0, 0.78, 0.30))
-			sm.set_shader_parameter("glow", 1.15)
+			sm.set_shader_parameter("deep_color", Color(0.18, 0.06, 0.05))
+			sm.set_shader_parameter("shallow_color", Color(0.82, 0.20, 0.03))
+			sm.set_shader_parameter("foam_color", Color(1.0, 0.56, 0.14))
+			sm.set_shader_parameter("glow", 0.62)
 			sm.set_shader_parameter("speed", 0.018)
 		_:
-			sm.set_shader_parameter("deep_color", Color(0.05, 0.13, 0.19))
-			sm.set_shader_parameter("shallow_color", Color(0.15, 0.31, 0.38))
-			sm.set_shader_parameter("foam_color", Color(0.66, 0.78, 0.82))
-			sm.set_shader_parameter("speed", 0.04)
+			sm.set_shader_parameter("deep_color", Color(0.06, 0.15, 0.22))
+			sm.set_shader_parameter("shallow_color", Color(0.16, 0.33, 0.42))
+			sm.set_shader_parameter("foam_color", Color(0.62, 0.74, 0.80))
+			sm.set_shader_parameter("speed", 0.038)
 	var mi := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(rx, rz) * 2.0
@@ -322,13 +353,13 @@ func _pool(pos: Vector3, rx: float, rz: float, style: String, type: String, orga
 		body.add_child(cs)
 		add_child(body)
 	if organic:
-		# Shore stones hide the waterline
-		var n := int((rx + rz) * 1.6)
+		# Shore pebbles soften the waterline
+		var n := int((rx + rz) * 1.4)
 		for i in n:
-			var a := TAU * float(i) / float(n) + rng.randf_range(-0.12, 0.12)
-			var p := pos + Vector3(cos(a) * rx * 0.97, 0.0, sin(a) * rz * 0.97)
-			if rng.randf() < 0.62 and _is_free(p, -0.6):
-				_rock(p, rng.randf_range(0.18, 0.42), false)
+			var a := TAU * float(i) / float(n) + rng.randf_range(-0.14, 0.14)
+			var p := pos + Vector3(cos(a) * rx * 0.90, 0.0, sin(a) * rz * 0.90)
+			if rng.randf() < 0.55 and _is_free(p, -0.6):
+				_rock(p, rng.randf_range(0.14, 0.32), false)
 
 func hazard_at(pos: Vector3) -> String:
 	for h in hazards:
@@ -340,8 +371,14 @@ func hazard_at(pos: Vector3) -> String:
 	return ""
 
 func _rock(pos: Vector3, s: float, solid: bool, mat: Material = null) -> void:
-	var m := mat if mat != null else (_mat_stone_dark if rng.randf() < 0.5 else _mat_cliff)
-	_add_box(self, pos + Vector3(0.0, s * 0.35, 0.0), Vector3(s * 1.5, s * 1.1, s * 1.25), m, solid, Vector3(rng.randf_range(-12, 12), rng.randf_range(0, 90), rng.randf_range(-12, 12)))
+	# Faceted natural boulder cluster instead of plain dark cubes
+	var m := mat if mat != null else (_mat_stone_dark if rng.randf() < 0.45 else _mat_cliff)
+	var yaw := rng.randf_range(0.0, 360.0)
+	_add_cyl(self, pos + Vector3(0.0, s * 0.28, 0.0), s * 0.52, s * 0.88, s * 0.78, m, 6, solid, Vector3(rng.randf_range(-10, 10), yaw, rng.randf_range(-10, 10)))
+	if s >= 0.26:
+		var ang := deg_to_rad(yaw + rng.randf_range(35.0, 140.0))
+		var sub_off := Vector3(cos(ang) * s * 0.55, s * 0.18, sin(ang) * s * 0.55)
+		_add_cyl(self, pos + sub_off, s * 0.28, s * 0.55, s * 0.48, m, 5, false, Vector3(rng.randf_range(-12, 12), yaw + 40.0, rng.randf_range(-12, 12)))
 	if solid:
 		_reserve(pos, s + 0.3)
 
@@ -376,8 +413,10 @@ func _tree(pos: Vector3, s: float, style: String, solid: bool = true) -> void:
 		_build_pine_tree(self, pos, s)
 	elif style == "pinheiro_neve":
 		_build_pine_tree(self, pos, s)
-		_add_cyl(self, pos + Vector3(0.0, 3.98 * s, 0.0), 0.02, 0.40 * s, 0.78 * s, _mat_snow, 8)
-		_add_cyl(self, pos + Vector3(0.0, 2.72 * s, 0.0), 0.35 * s, 0.82 * s, 0.50 * s, _mat_snow, 8)
+		# Crisp snow blankets hugging each pine foliage tier (zero black cone striping)
+		_add_cyl(self, pos + Vector3(0.0, 4.10 * s, 0.0), 0.02, 0.34 * s, 0.58 * s, _mat_snow_cap, 8, false, Vector3(0.0, 22.5, 0.0))
+		_add_cyl(self, pos + Vector3(0.0, 3.42 * s, 0.0), 0.12 * s, 0.62 * s, 0.52 * s, _mat_snow_cap, 8, false)
+		_add_cyl(self, pos + Vector3(0.0, 2.62 * s, 0.0), 0.22 * s, 0.84 * s, 0.48 * s, _mat_snow_cap, 8, false, Vector3(0.0, 22.5, 0.0))
 	elif style == "morta":
 		_dead_tree(pos, s)
 		if solid:
@@ -495,12 +534,18 @@ func _bonfire(pos: Vector3) -> StageInteractable:
 func _build_floor(extra_fade: float) -> void:
 	var pad := 12.0 + extra_fade * 4.0
 	_add_box(self, Vector3(0.0, -0.5, 0.0), Vector3((half.x + pad) * 2.0, 1.0, (half.y + pad) * 2.0), _mat_floor, true)
-	var n := 12 if half == OPEN_HALF else 5
+	var is_open := half == OPEN_HALF
+	var n := 14 if is_open else 4
 	if String(stage.get("theme", "")) in ["castelo", "mina"]:
 		return
+	var patch_tex := _tile_path(String(stage["patch"]))
+	var patch_tint: Color = stage["patch_tint"]
+	var margin := Vector2(1.2, 1.2) if is_open else Vector2(3.0, 2.8)
 	for i in n:
-		var p := Vector3(rng.randf_range(-half.x, half.x), 0.0, rng.randf_range(-half.y, half.y))
-		_blob(p, rng.randf_range(1.2, 3.2), _mat_patch, 0.004 + 0.0012 * float(i))
+		var p := Vector3(rng.randf_range(-half.x + margin.x, half.x - margin.x), 0.0, rng.randf_range(-half.y + margin.y, half.y - margin.y))
+		var rx := rng.randf_range(1.8, 3.8) if is_open else rng.randf_range(1.4, 2.6)
+		var rz := rx * rng.randf_range(0.68, 1.0)
+		_blob_feathered(p, rx, rz, patch_tex, patch_tint, 0.26, 0.008 + 0.0014 * float(i), rng.randf_range(0.0, 180.0), 0.0, 0.38)
 
 func _build_gates() -> void:
 	var here: Vector2 = stage["pin"]
@@ -576,25 +621,39 @@ func _gate_glow(it: StageInteractable, h: float, col: Color) -> void:
 	it.closed_visuals.append(closed)
 
 func _build_paths() -> void:
+	if not stage.has("path"):
+		return
+	var path_tex := _tile_path(String(stage["path"]))
+	var path_tint := Color(0.78, 0.75, 0.70)
+	if stage_id == "montanhas_vento":
+		path_tint = Color(0.94, 1.00, 1.08)
+	elif stage_id == "bosque_bruxas":
+		path_tint = Color(0.62, 0.60, 0.62)
+	elif stage_id == "lago_sangue":
+		path_tint = Color(0.70, 0.62, 0.58)
+	# Feathered central crossroads clearing so trails meet organically
+	_blob_feathered(center_spawn, 2.8, 2.5, path_tex, path_tint, 0.32, 0.020, rng.randf_range(0.0, 90.0), 0.0, 0.42)
 	var i := 0
 	for g in gates:
-		var a := Vector3(g.position.x, 0.0, g.position.z) * 1.06
+		var a := Vector3(g.position.x, 0.0, g.position.z) * 1.04
 		var b := center_spawn
 		var mid := (a + b) * 0.5
 		var d := b - a
-		# Two bent segments look like a worn trail instead of a ruler line
+		# Gentle curved worn trail with feathered capsule segments (no sharp square elbows)
 		var bend := mid + Vector3(-d.z, 0.0, d.x).normalized() * rng.randf_range(-1.6, 1.6)
+		_blob_feathered(bend, 1.85, 1.75, path_tex, path_tint, 0.32, 0.022 + 0.0012 * float(i), rng.randf_range(0.0, 90.0), 0.0, 0.42)
 		for seg: Array in [[a, bend], [bend, b]]:
 			var s: Vector3 = seg[0]
 			var e: Vector3 = seg[1]
 			var v := e - s
-			_add_box(self, (s + e) * 0.5 + Vector3(0.0, 0.022 + 0.0015 * float(i), 0.0), Vector3(2.1, 0.012, v.length() + 0.8), _mat_path, false, Vector3(0.0, rad_to_deg(atan2(v.x, v.z)), 0.0), false)
+			var yaw := rad_to_deg(atan2(v.x, v.z))
+			_blob_feathered((s + e) * 0.5, 1.55, v.length() * 0.5 + 0.9, path_tex, path_tint, 0.32, 0.024 + 0.0014 * float(i), yaw, 1.0, 0.40)
 			i += 1
-			var steps := int(v.length() / 1.4)
+			var steps := int(v.length() / 1.8)
 			for k in steps:
-				if rng.randf() < 0.45:
-					var side := Vector3(-v.z, 0.0, v.x).normalized() * (1.15 if rng.randf() < 0.5 else -1.15)
-					_rock(s + v * (float(k) / float(steps)) + side, rng.randf_range(0.10, 0.20), false)
+				if rng.randf() < 0.38:
+					var side := Vector3(-v.z, 0.0, v.x).normalized() * (1.35 if rng.randf() < 0.5 else -1.35)
+					_rock(s + v * (float(k) / float(maxi(1, steps))) + side, rng.randf_range(0.10, 0.20), false)
 
 # ------------------------------------------------------------------ open stages: borders and decor
 
@@ -788,26 +847,35 @@ func _place_sprite(tex: String, height: float, r: float) -> void:
 		_sprite_prop(tex, p, height, r)
 
 func _witch_lantern(p: Vector3) -> void:
-	_add_cyl(self, p + Vector3(0.0, 1.1, 0.0), 0.05, 0.10, 2.2, _mat_bark, 6, false, Vector3(0, 0, rng.randf_range(-8, 8)))
-	var col := Color(0.72, 0.40, 1.0) if rng.randf() < 0.65 else Color(1.0, 0.72, 0.34)
-	_add_box(self, p + Vector3(0.0, 2.2, 0.0), Vector3(0.24, 0.30, 0.24), _emissive(col, 2.2), false, Vector3.ZERO, false)
-	_add_box(self, p + Vector3(0.0, 2.40, 0.0), Vector3(0.34, 0.07, 0.34), _mat_iron, false)
-	_add_flicker_light(self, p + Vector3(0.0, 2.0, 0.4), col, 2.4, 6.5, false, rng.randf() * 5.0)
-	_reserve(p, 0.4)
+	# Rustic crooked wooden post + forged-iron hanging lantern matching Godo's Valley style
+	var yaw := rng.randf_range(0.0, 360.0)
+	var n := _node("LanternaBruxa", p, yaw)
+	_add_cyl(n, Vector3(0.0, 1.15, 0.0), 0.055, 0.095, 2.3, _mat_bark, 6, false, Vector3(0.0, 0.0, 5.0))
+	_add_box(n, Vector3(0.24, 2.18, 0.0), Vector3(0.56, 0.08, 0.08), _mat_bark, false, Vector3(0.0, 0.0, 10.0))
+	var col := Color(0.66, 0.38, 0.96) if rng.randf() < 0.65 else Color(0.98, 0.68, 0.34)
+	var lp := Vector3(0.45, 1.94, 0.0)
+	_add_box(n, lp + Vector3(0.0, 0.16, 0.0), Vector3(0.26, 0.05, 0.26), _mat_iron, false)
+	_add_box(n, lp + Vector3(0.0, -0.14, 0.0), Vector3(0.22, 0.05, 0.22), _mat_iron, false)
+	_add_box(n, lp, Vector3(0.17, 0.24, 0.17), _emissive(col, 1.45), false, Vector3.ZERO, false)
+	for cx: float in [-0.09, 0.09]:
+		for cz: float in [-0.09, 0.09]:
+			_add_box(n, lp + Vector3(cx, 0.0, cz), Vector3(0.025, 0.26, 0.025), _mat_iron, false, Vector3.ZERO, false)
+	_add_flicker_light(n, lp + Vector3(0.0, -0.05, 0.2), col, 2.2, 6.2, false, rng.randf() * 5.0)
+	_reserve(p, 0.45)
 
 func _mushroom(p: Vector3) -> void:
-	var s := rng.randf_range(0.5, 1.0)
-	_add_cyl(self, p + Vector3(0.0, 0.14 * s, 0.0), 0.05 * s, 0.07 * s, 0.28 * s, _mat_bone, 6)
-	_add_cyl(self, p + Vector3(0.0, 0.31 * s, 0.0), 0.05 * s, 0.20 * s, 0.13 * s, _emissive(Color(0.42, 0.24, 0.72), 0.7), 8)
+	var s := rng.randf_range(0.45, 0.85)
+	_add_cyl(self, p + Vector3(0.0, 0.12 * s, 0.0), 0.04 * s, 0.06 * s, 0.24 * s, _mat_bone, 6)
+	_add_cyl(self, p + Vector3(0.0, 0.26 * s, 0.0), 0.06 * s, 0.18 * s, 0.11 * s, _emissive(Color(0.36, 0.22, 0.58), 0.48), 7)
 
 # ------------------------------------------------------------------ open stages: landmarks
 
 func _build_landmark() -> void:
 	match stage_id:
 		"cemiterio_espadas":
-			_blob(Vector3(0.0, 0.0, -3.0), 4.6, _mat_dirt, 0.020)
-			_add_cyl(self, Vector3(0.0, 0.2, -3.6), 2.2, 3.0, 0.45, _mat_dirt, 11, true)
-			_sprite_prop(POIS + "poi_cemiterio_espadas.png", Vector3(0.0, 0.40, -3.6), 4.0, 1.6)
+			_blob_feathered(Vector3(0.0, 0.0, -3.4), 5.2, 4.4, _tile_path("terra_trilha"), Color(0.54, 0.48, 0.42), 0.30, 0.018, 12.0, 0.0, 0.42)
+			_add_cyl(self, Vector3(0.0, 0.18, -3.6), 2.1, 3.1, 0.42, _mat_dirt, 11, true)
+			_sprite_prop(POIS + "poi_cemiterio_espadas.png", Vector3(0.0, 0.38, -3.6), 4.0, 1.6)
 			_reserve(Vector3(0.0, 0.0, -3.6), 3.2)
 		"campos_batalha":
 			var tower := _watch_tower(Vector3(-9.0, 0.0, -6.5), 4.6, true)
@@ -842,7 +910,12 @@ func _build_landmark() -> void:
 				_reserve(p, s * 1.3)
 			_banner(Vector3(-3.0, 0.0, -6.0), 2.8, _mat_cloth)
 		"bosque_bruxas":
+			_blob_feathered(Vector3(0.0, 0.0, -6.2), 4.2, 3.2, _tile_path("musgo_bosque"), Color(0.75, 0.85, 0.76), 0.28, 0.020, 0.0, 0.0, 0.45)
 			_sprite_prop(POIS + "poi_casa_fadas_puck.png", Vector3(0.0, 0.0, -6.4), 5.6, 2.3)
+			# Mossy stones ring the base so the isometric diorama blends seamlessly with the forest floor
+			for a_i in 7:
+				var aa := PI * 0.15 + PI * 0.70 * float(a_i) / 6.0
+				_rock(Vector3(cos(aa) * 2.5, 0.0, -6.2 + sin(aa) * 1.45), rng.randf_range(0.28, 0.46), false)
 			_reserve(Vector3(0.0, 0.0, -6.0), 3.4)
 			_add_flicker_light(self, Vector3(0.0, 1.8, -4.2), Color(0.66, 0.42, 1.0), 3.2, 8.0, false, 2.0)
 			# Ritual circle
@@ -919,15 +992,18 @@ func _world_tree(pos: Vector3) -> void:
 		_add_cyl(n, Vector3(l * 0.42, 0.55, 0.0), 0.14, 0.34, l, _mat_bark, 6, false, Vector3(0.0, 0.0, -62.0))
 		_add_cyl(n, Vector3(l * 0.98, 1.45, 0.25), 0.06, 0.14, l * 0.55, _mat_bark, 5, false, Vector3(20.0, 0.0, -34.0))
 		_add_cyl(n, Vector3(l * 0.92, 1.05, -0.45), 0.04, 0.11, l * 0.45, _mat_bark, 5, false, Vector3(-40.0, 0.0, -58.0))
-	# Roots with astral embers glowing underneath
-	var ember := _emissive(Color(0.95, 0.20, 0.10), 2.2)
+	# Roots with subtle astral ember glow underneath (organic fissures, not neon light tubes)
+	var ember := _emissive(Color(0.76, 0.16, 0.10), 1.15)
+	_blob_feathered(pos, 4.4, 3.8, _tile_path("cinzas_batalha"), Color(0.48, 0.34, 0.32), 0.26, 0.022, 18.0, 0.0, 0.46)
 	for i in 9:
 		var a := TAU * float(i) / 9.0 + 0.2
 		var n := _node("Raiz", pos, rad_to_deg(a))
-		_add_cyl(n, Vector3(2.5, 0.22, 0.0), 0.10, 0.48, 3.2, _mat_bark, 6, false, Vector3(0.0, 0.0, -81.0))
-		_add_box(n, Vector3(2.3, 0.035, 0.45), Vector3(2.4, 0.02, 0.10), ember, false, Vector3(0, 9, 0), false)
-	_add_flicker_light(self, pos + Vector3(0.0, 0.9, 3.0), Color(1.0, 0.26, 0.14), 3.6, 9.5, false, 1.0)
-	_add_flicker_light(self, pos + Vector3(-2.8, 0.9, 1.2), Color(1.0, 0.26, 0.14), 2.2, 6.5, false, 3.0)
+		_add_cyl(n, Vector3(2.4, 0.22, 0.0), 0.09, 0.46, 3.2, _mat_bark, 6, false, Vector3(0.0, 0.0, -81.0))
+		if i % 2 == 0:
+			_add_box(n, Vector3(1.85, 0.024, 0.28), Vector3(1.3, 0.015, 0.08), ember, false, Vector3(0, 14, 0), false)
+	_particles(pos + Vector3(0.0, 0.4, 0.0), 28, Vector3(2.6, 0.2, 2.2), Color(0.95, 0.30, 0.14), 0.06, Vector3(0.0, 0.9, 0.0), 2.4, 2.0)
+	_add_flicker_light(self, pos + Vector3(0.0, 1.0, 2.6), Color(0.98, 0.26, 0.14), 2.8, 8.5, false, 1.0)
+	_add_flicker_light(self, pos + Vector3(-2.6, 0.9, 1.0), Color(0.98, 0.26, 0.14), 1.8, 6.0, false, 3.0)
 	_solid_cyl(pos, 1.95)
 	_reserve(pos, 4.2)
 
@@ -1005,37 +1081,41 @@ func _shell_eclipse() -> void:
 		if absf(x) > 2.2:
 			_rock(Vector3(x, 0.0, half.y + 0.8), rng.randf_range(0.3, 0.55), false)
 		x += 1.9
-	# The Eclipse itself over the red sea
+	# The Eclipse itself framed low over the red sea horizon
 	var sun := MeshInstance3D.new()
 	var sm := SphereMesh.new()
-	sm.radius = 3.0
-	sm.height = 6.0
+	sm.radius = 2.15
+	sm.height = 4.3
 	sun.mesh = sm
 	sun.material_override = _mat_black
-	sun.position = Vector3(5.5, 5.2, -half.y - 15.0)
+	sun.position = Vector3(4.2, 2.7, -half.y - 8.8)
 	sun.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sun)
 	var halo := MeshInstance3D.new()
 	var tm := TorusMesh.new()
-	tm.inner_radius = 3.0
-	tm.outer_radius = 3.45
+	tm.inner_radius = 2.12
+	tm.outer_radius = 2.48
 	halo.mesh = tm
-	halo.material_override = _emissive(Color(1.0, 0.22, 0.14), 3.0)
+	halo.material_override = _emissive(Color(1.0, 0.24, 0.14), 2.6)
 	halo.position = sun.position
-	halo.rotation_degrees.x = 62.0
+	halo.rotation_degrees.x = 54.0
 	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(halo)
 
 func _build_doors(run: DungeonRun, gate_from: String) -> void:
-	# Way out (south): back to where the player came from
+	# Way out (south): sculpted low exit threshold back to where the player came from
 	var exit := StageInteractable.new()
 	exit.setup("portao", "Saída: %s" % StageDb.stage_name(gate_from), "Abandonar a dungeon (%s)" % StageDb.stage_name(gate_from), {"target": gate_from})
-	exit.position = Vector3(0.0, 0.0, half.y + 0.2)
-	exit.label_height = 1.5
+	exit.position = Vector3(0.0, 0.0, half.y + 0.55)
+	exit.label_height = 0.85
 	add_child(exit)
 	gates.append(exit)
-	for gx: float in [-1.5, 1.5]:
-		_add_box(exit, Vector3(gx, 0.45, 0.0), Vector3(0.7, 0.9, 0.7), _mat_stone_dark, true)
+	_add_box(exit, Vector3(0.0, 0.04, -0.05), Vector3(3.1, 0.08, 0.95), _mat_stone_dark, false, Vector3.ZERO, false)
+	for gx: float in [-1.55, 1.55]:
+		_add_box(exit, Vector3(gx, 0.12, 0.0), Vector3(0.92, 0.24, 0.92), _mat_stone_dark, true)
+		_add_box(exit, Vector3(gx, 0.48, 0.0), Vector3(0.62, 0.56, 0.62), _mat_stone_wall, true)
+		_add_box(exit, Vector3(gx, 0.80, 0.0), Vector3(0.76, 0.10, 0.76), _mat_stone_dark, false)
+		_add_box(exit, Vector3(gx, 0.90, 0.0), Vector3(0.18, 0.13, 0.18), _emissive(Color(0.92, 0.56, 0.18), 0.82), false, Vector3.ZERO, false)
 
 	if run.current == "chefe":
 		# After the boss every road of the map opens from here
@@ -1067,8 +1147,8 @@ func _door_arch(pos: Vector3, col: Color) -> StageInteractable:
 	for gx: float in [-1.15, 1.15]:
 		_add_box(it, Vector3(gx, 1.3, 0.0), Vector3(0.5, 2.6, 0.62), _mat_stone_dark, true)
 	_add_box(it, Vector3(0.0, 2.78, 0.0), Vector3(3.1, 0.42, 0.72), _mat_stone_dark, false)
-	_add_box(it, Vector3(0.0, 2.80, 0.32), Vector3(0.42, 0.50, 0.16), _emissive(col, 1.7), false, Vector3.ZERO, false)
-	# Sealed: iron bars. Open: coloured light spilling through
+	_add_box(it, Vector3(0.0, 2.80, 0.32), Vector3(0.42, 0.50, 0.16), _emissive(col, 0.92), false, Vector3.ZERO, false)
+	# Sealed: iron bars. Open: recessed dark archway with colored rune threshold, braziers & subtle mist
 	var bars := Node3D.new()
 	it.add_child(bars)
 	for i in 5:
@@ -1078,15 +1158,24 @@ func _door_arch(pos: Vector3, col: Color) -> StageInteractable:
 	it.closed_visuals.append(bars)
 	var glow := Node3D.new()
 	it.add_child(glow)
-	var m := _emissive(col.darkened(0.35), 0.35)
-	m.albedo_color = Color(col.r, col.g, col.b, 0.30)
+	# Deep shadowy portal interior with delicate colored aura (never a flat bright slab)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.32)
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = 0.14
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_add_box(glow, Vector3(0.0, 1.25, 0.04), Vector3(1.8, 2.45, 0.02), m, false, Vector3.ZERO, false)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_add_box(glow, Vector3(0.0, 1.25, 0.02), Vector3(1.76, 2.40, 0.02), m, false, Vector3.ZERO, false)
+	# Glowing floor threshold rune bar & flanking colored arch gems
+	_add_box(glow, Vector3(0.0, 0.03, 0.42), Vector3(1.86, 0.04, 0.18), _emissive(col, 0.90), false, Vector3.ZERO, false)
+	for gx: float in [-1.15, 1.15]:
+		_add_box(glow, Vector3(gx, 2.15, 0.35), Vector3(0.18, 0.24, 0.16), _emissive(col, 0.95), false, Vector3.ZERO, false)
 	var light := OmniLight3D.new()
 	light.light_color = col
-	light.light_energy = 2.6
+	light.light_energy = 2.0
 	light.omni_range = 5.0
-	light.position = Vector3(0.0, 1.3, 1.1)
+	light.position = Vector3(0.0, 1.4, 1.3)
 	glow.add_child(light)
 	it.open_visuals.append(glow)
 	_reserve(pos + Vector3(0.0, 0.0, 1.0), 2.0)
@@ -1175,12 +1264,15 @@ func _build_room_details() -> void:
 		_torch_post(p, torch)
 	match _theme():
 		"caverna":
-			for i in 6:
-				var p := _find_spot(0.5, 0.8)
+			for i in 5:
+				var p := _find_spot(0.6, 1.0)
 				if p != Vector3.INF:
-					var col := Color(0.30, 0.62, 0.95) if rng.randf() < 0.7 else Color(0.72, 0.42, 1.0)
+					var col := Color(0.24, 0.52, 0.86) if rng.randf() < 0.7 else Color(0.58, 0.34, 0.86)
+					_rock(p, 0.24, false, _mat_wall)
 					for k in 3:
-						_add_cyl(self, p + Vector3(rng.randf_range(-0.2, 0.2), 0.28, rng.randf_range(-0.2, 0.2)), 0.01, 0.11, rng.randf_range(0.4, 0.8), _emissive(col, 1.3), 5, false, Vector3(rng.randf_range(-22, 22), 0, rng.randf_range(-22, 22)))
+						_add_cyl(self, p + Vector3(rng.randf_range(-0.18, 0.18), 0.30, rng.randf_range(-0.18, 0.18)), 0.01, 0.09, rng.randf_range(0.35, 0.68), _emissive(col, 0.80), 5, false, Vector3(rng.randf_range(-20, 20), 0, rng.randf_range(-20, 20)))
+					if i < 2:
+						_add_flicker_light(self, p + Vector3(0.0, 0.65, 0.2), col, 1.1, 4.2, false, float(i) * 2.0)
 			_scatter_small(4)
 		"templo":
 			if boss or rng.randf() < 0.5:
@@ -1205,13 +1297,21 @@ func _build_room_details() -> void:
 					_rock(p, rng.randf_range(0.25, 0.5), false, _mat_iron if rng.randf() < 0.5 else _mat_wall)
 			_scatter_small(2)
 		"torre":
+			# Extra north wall violet sconces so gothic architecture and doors stay readable
+			for sx: float in [-half.x * 0.52, half.x * 0.52]:
+				_add_iron_lantern(self, Vector3(sx, 2.2, -half.y + 0.12), torch, 2.0, 7.5, sx)
 			for i in 3:
 				var p := _find_spot(0.9)
 				if p != Vector3.INF:
 					_cage(p)
 			_scatter_small(5)
 		"castelo":
-			_add_box(self, Vector3(0.0, 0.012, 0.0), Vector3(3.0, 0.016, half.y * 2.0), _mat_patch, false, Vector3.ZERO, false)
+			var carpet_len := (half.y - 0.55) * 2.0
+			_add_box(self, Vector3(0.0, 0.012, 0.0), Vector3(2.9, 0.016, carpet_len), _mat_patch, false, Vector3.ZERO, false)
+			for gx: float in [-1.48, 1.48]:
+				_add_box(self, Vector3(gx, 0.015, 0.0), Vector3(0.10, 0.018, carpet_len), _mat_gold_trim, false, Vector3.ZERO, false)
+			for gz: float in [-carpet_len * 0.5, carpet_len * 0.5]:
+				_add_box(self, Vector3(0.0, 0.015, gz), Vector3(3.06, 0.018, 0.12), _mat_gold_trim, false, Vector3.ZERO, false)
 			for side: float in [-1.0, 1.0]:
 				_banner(Vector3(side * (half.x - 2.6), 0.0, -half.y + 0.5), 3.1, _mat_red)
 			for i in 4:

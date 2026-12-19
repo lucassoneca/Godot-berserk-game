@@ -1,6 +1,8 @@
 extends CanvasLayer
 class_name BerserkHud
 
+signal map_requested
+
 var state: GameStateData
 
 var hp_bar: ProgressBar
@@ -176,10 +178,23 @@ func _build_ui() -> void:
 	objective_label.visible = false
 	tr_vb.add_child(objective_label)
 
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 6)
+	tr_vb.add_child(btn_row)
+
+	var map_btn := Button.new()
+	map_btn.text = "Mapa [M]"
+	map_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_btn.focus_mode = Control.FOCUS_NONE
+	map_btn.pressed.connect(func(): map_requested.emit())
+	btn_row.add_child(map_btn)
+
 	var inv_btn := Button.new()
 	inv_btn.text = "Inventário [I]"
+	inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_btn.focus_mode = Control.FOCUS_NONE
 	inv_btn.pressed.connect(toggle_inventory)
-	tr_vb.add_child(inv_btn)
+	btn_row.add_child(inv_btn)
 
 	# 3) Bottom-Center Contextual Interaction Prompt
 	prompt_panel = PanelContainer.new()
