@@ -23,6 +23,13 @@ var cannon_ammo: int = 6
 var crossbow_ammo: int = 24
 var ui_open: bool = false
 
+# Midland progress (see StageDb)
+var discovered: Dictionary = {StageDb.HOME: true}
+var visited: Dictionary = {StageDb.HOME: true}
+var cleared: Dictionary = {}
+# Temporary bonus from the profane sanctuaries, lost when leaving the dungeon
+var dungeon_atk_bonus: int = 0
+
 # Equipment & Inventory with randomized stats
 var equipped: Dictionary = {
 	"weapon": null,
@@ -34,6 +41,8 @@ var shops: Dictionary = {}
 var _next_item_uid: int = 1
 
 func _ready() -> void:
+	for id in StageDb.neighbours(StageDb.HOME):
+		discovered[id] = true
 	_init_starting_gear()
 	_init_shops()
 
@@ -142,6 +151,7 @@ func get_total_attack() -> int:
 		var it = equipped.get(slot)
 		if it != null:
 			total += int(it.get("atk", 0))
+	total += dungeon_atk_bonus
 	if rage_timer > 0.0:
 		total = int(round(float(total) * 1.45))
 	return total
@@ -246,6 +256,48 @@ func restore_sanity_at_casca() -> void:
 	hp = min(max_hp, hp + 30.0)
 	toast_requested.emit("Presença de Casca acalmou a Fera Interior (Sanidade 100%).", Color(0.62, 0.86, 0.96))
 	stats_changed.emit()
+
+## Damage left after armour: 16 DEF blocks ~32%, 40 DEF ~55%.
+func mitigate(amount: int) -> float:
+	return maxf(1.0, float(amount) * 100.0 / (100.0 + 3.0 * float(get_total_defense())))
+
+func dungeons_cleared() -> int:
+	var n := 0
+	for id: String in cleared:
+		if StageDb.is_dungeon(id):
+			n += 1
+	return n
+
+func can_enter(id: String) -> bool:
+	if not discovered.has(id):
+		return false
+	return id != StageDb.FINAL or dungeons_cleared() >= StageDb.FINAL_DUNGEONS_REQUIRED
+
+func mark_cleared(id: String) -> void:
+	cleared[id] = true
+	for n in StageDb.neighbours(id):
+		discovered[n] = true
+
+## Gear dropped in Midland, scaled by stage tier. guaranteed = never "comum".
+func roll_stage_loot(tier: int, guaranteed: bool) -> Dictionary:
+	var t := float(maxi(1, tier))
+	var table: Array[Array] = [
+		["Lâmina de Mercenário", "weapon", 18.0 + 5.5 * t, 0.0, 70.0 + 45.0 * t, "espada_ferro", "Arrancada das mãos de quem não precisava mais dela."],
+		["Matadora Temperada em Sangue", "weapon", 22.0 + 5.5 * t, 1.0, 90.0 + 50.0 * t, "matadora_dragoes", "O aço aprendeu a cortar o que não é deste mundo."],
+		["Couraça de Midland", "armor", 1.0, 8.0 + 3.2 * t, 70.0 + 40.0 * t, "icon_capa_rasgada", "Ainda traz o brasão raspado do antigo dono."],
+		["Braço de Ferro Rúnico", "armor", 2.0 + t, 6.0 + 2.6 * t, 70.0 + 40.0 * t, "braco_ferro", "Runas élficas gravadas sob a ferrugem."],
+		["Balista de Estilhas", "ranged", 9.0 + 3.2 * t, 0.0, 60.0 + 38.0 * t, "balista_estilhas", "Rickert vai querer ver isto."],
+		["Canhão de Fogo Negro", "ranged", 11.0 + 3.4 * t, 0.0, 70.0 + 42.0 * t, "canhao_fogo_negro", "A pólvora queima sem fazer luz."],
+	]
+	var pick: Array = table[randi() % table.size()]
+	var item := {}
+	for attempt in 12:
+		item = roll_gear(String(pick[0]), String(pick[1]), int(pick[2]), int(pick[3]), int(pick[4]), "res://assets/icons/%s.png" % pick[5], String(pick[6]))
+		if not guaranteed or String(item["rarity"]) != "comum":
+			break
+	inventory.append(item)
+	inventory_changed.emit()
+	return item
 
 func add_gold(amount: int) -> void:
 	gold += amount

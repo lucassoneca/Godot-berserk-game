@@ -7,6 +7,10 @@ class_name CameraRig
 @export var smooth_speed: float = 6.5
 @export var fov: float = 34.0
 
+# World limits of the camera position; each stage sets its own (x, z)
+var limit_min: Vector2 = Vector2(-18.0, -8.0)
+var limit_max: Vector2 = Vector2(21.0, 24.0)
+
 var target: Node3D
 var camera: Camera3D
 var shake_trauma: float = 0.0
@@ -31,7 +35,12 @@ func _ready() -> void:
 func set_target(node: Node3D) -> void:
 	target = node
 	if target != null:
-		global_position = target.global_position + follow_offset
+		global_position = _clamped(target.global_position + follow_offset)
+
+func _clamped(p: Vector3) -> Vector3:
+	p.x = clampf(p.x, limit_min.x, limit_max.x)
+	p.z = clampf(p.z, limit_min.y, limit_max.y)
+	return p
 
 func add_shake(amount: float) -> void:
 	shake_trauma = clampf(shake_trauma + amount, 0.0, 1.0)
@@ -40,10 +49,8 @@ func _physics_process(delta: float) -> void:
 	if target == null:
 		return
 
-	var desired := target.global_position + follow_offset
 	# Gentle world clamping so camera never floats into empty void
-	desired.x = clampf(desired.x, -18.0, 21.0)
-	desired.z = clampf(desired.z, -8.0, 24.0)
+	var desired := _clamped(target.global_position + follow_offset)
 
 	var t := 1.0 - exp(-smooth_speed * delta)
 	global_position = global_position.lerp(desired, t)

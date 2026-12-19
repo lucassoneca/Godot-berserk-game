@@ -26,6 +26,16 @@ var _active_npc: Npc3D = null
 var _ui_root: Control
 var _world_labels_layer: Control
 var _world_label_entries: Array[Dictionary] = []
+var objective_label: Label
+var boss_panel: PanelContainer
+var boss_bar: ProgressBar
+var boss_label: Label
+var _banner_title: Label
+var _banner_sub: Label
+var _fade: ColorRect
+var _enemy_bars: Control
+var _enemy_bar_rects: Array[Array] = [] # [Rect2, ratio, elite]
+var _banner_tween: Tween
 
 func setup(game_state: GameStateData) -> void:
 	state = game_state
@@ -134,6 +144,7 @@ func _build_ui() -> void:
 	var top_right := PanelContainer.new()
 	top_right.anchor_left = 1.0
 	top_right.anchor_right = 1.0
+	top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN # long stage names widen to the left
 	top_right.offset_left = -286
 	top_right.offset_right = -18
 	top_right.offset_top = 18
@@ -157,6 +168,13 @@ func _build_ui() -> void:
 	fps_label.add_theme_font_size_override("font_size", 11)
 	fps_label.add_theme_color_override("font_color", Color(0.66, 0.76, 0.84))
 	tr_vb.add_child(fps_label)
+
+	objective_label = Label.new()
+	objective_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	objective_label.add_theme_font_size_override("font_size", 12)
+	objective_label.add_theme_color_override("font_color", Color(0.96, 0.62, 0.48))
+	objective_label.visible = false
+	tr_vb.add_child(objective_label)
 
 	var inv_btn := Button.new()
 	inv_btn.text = "Inventário [I]"
@@ -189,8 +207,8 @@ func _build_ui() -> void:
 	controls_panel.anchor_right = 0.5
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
-	controls_panel.offset_left = -445
-	controls_panel.offset_right = 445
+	controls_panel.offset_left = -480
+	controls_panel.offset_right = 480
 	controls_panel.offset_top = -46
 	controls_panel.offset_bottom = -12
 	controls_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.06, 0.06, 0.08, 0.84), Color(0.42, 0.35, 0.27, 0.90), false))
@@ -200,7 +218,7 @@ func _build_ui() -> void:
 	ctrl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ctrl_lbl.add_theme_font_size_override("font_size", 12)
 	ctrl_lbl.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
-	ctrl_lbl.text = "[WASD] Mover  |  [Shift] Correr  |  [Espaço] Rolar  |  [Click/J] Combo 4x  |  [C] Canhão  |  [K] Besta  |  [Q] Fúria  |  [E] Interagir  |  [I] Mochila  |  [F2] Pixel"
+	ctrl_lbl.text = "[WASD] Mover  |  [Shift] Correr  |  [Espaço] Rolar  |  [Click/J] Combo 4x  |  [C] Canhão  |  [K] Besta  |  [Q] Fúria  |  [E] Interagir  |  [I] Mochila  |  [M] Mapa  |  [F2] Pixel"
 	controls_panel.add_child(ctrl_lbl)
 
 	# 5) Toast Notification Stack
@@ -212,6 +230,8 @@ func _build_ui() -> void:
 	toast_box.offset_top = 24
 	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui_root.add_child(toast_box)
+
+	_build_stage_widgets()
 
 	# 6) Reusable Forged-Iron Modal (Inventory / NPC Shop & Dialogue)
 	modal_backdrop = ColorRect.new()
@@ -270,6 +290,118 @@ func _build_ui() -> void:
 	modal_body.add_theme_constant_override("separation", 7)
 	scroll.add_child(modal_body)
 
+func _build_stage_widgets() -> void:
+	# Thin health bars over wounded enemies, drawn at native resolution
+	_enemy_bars = Control.new()
+	_enemy_bars.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_enemy_bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_enemy_bars.draw.connect(func():
+		for b in _enemy_bar_rects:
+			var r: Rect2 = b[0]
+			_enemy_bars.draw_rect(r.grow(1.0), Color(0.02, 0.02, 0.03, 0.9))
+			_enemy_bars.draw_rect(Rect2(r.position, Vector2(r.size.x * float(b[1]), r.size.y)), Color(0.95, 0.42, 0.16) if b[2] else Color(0.78, 0.14, 0.17))
+	)
+	_ui_root.add_child(_enemy_bars)
+	_ui_root.move_child(_enemy_bars, 1)
+
+	boss_panel = PanelContainer.new()
+	boss_panel.anchor_left = 0.5
+	boss_panel.anchor_right = 0.5
+	boss_panel.anchor_top = 1.0
+	boss_panel.anchor_bottom = 1.0
+	boss_panel.offset_left = -300
+	boss_panel.offset_right = 300
+	boss_panel.offset_top = -156
+	boss_panel.offset_bottom = -104
+	boss_panel.visible = false
+	boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.08, 0.04, 0.05, 0.92), Color(0.68, 0.16, 0.19, 0.95), true))
+	_ui_root.add_child(boss_panel)
+	var vb := VBoxContainer.new()
+	boss_panel.add_child(vb)
+	boss_label = Label.new()
+	boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_label.add_theme_font_size_override("font_size", 14)
+	boss_label.add_theme_color_override("font_color", Color(0.98, 0.78, 0.66))
+	vb.add_child(boss_label)
+	boss_bar = _make_bar(Color(0.80, 0.10, 0.14), 12)
+	vb.add_child(boss_bar)
+
+	_banner_title = Label.new()
+	_banner_sub = Label.new()
+	for spec: Array in [[_banner_title, 40, -150, -96, Color(0.96, 0.88, 0.70)], [_banner_sub, 16, -92, -64, Color(0.82, 0.76, 0.68)]]:
+		var l: Label = spec[0]
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.anchor_left = 0.0
+		l.anchor_right = 1.0
+		l.anchor_top = 0.5
+		l.anchor_bottom = 0.5
+		l.offset_top = spec[2]
+		l.offset_bottom = spec[3]
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.add_theme_font_size_override("font_size", spec[1])
+		l.add_theme_color_override("font_color", spec[4])
+		l.add_theme_color_override("font_outline_color", Color(0.02, 0.02, 0.03, 0.95))
+		l.add_theme_constant_override("outline_size", 8)
+		l.modulate.a = 0.0
+		_ui_root.add_child(l)
+
+	_fade = ColorRect.new()
+	_fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_fade.color = Color(0.01, 0.01, 0.02, 0.0)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui_root.add_child(_fade)
+
+func show_banner(title: String, subtitle: String, color: Color = Color(0.96, 0.88, 0.70), hold: float = 2.2) -> void:
+	if _banner_tween != null:
+		_banner_tween.kill()
+	_banner_title.text = title
+	_banner_sub.text = subtitle
+	_banner_title.add_theme_color_override("font_color", color)
+	_banner_tween = create_tween()
+	for l: Label in [_banner_title, _banner_sub]:
+		l.modulate.a = 0.0
+		_banner_tween.parallel().tween_property(l, "modulate:a", 1.0, 0.35)
+	_banner_tween.tween_interval(hold)
+	_banner_tween.tween_property(_banner_title, "modulate:a", 0.0, 0.6)
+	_banner_tween.parallel().tween_property(_banner_sub, "modulate:a", 0.0, 0.6)
+
+## The new stage is revealed from black.
+func fade_in(duration: float = 0.55) -> void:
+	_fade.color.a = 1.0
+	create_tween().tween_property(_fade, "color:a", 0.0, duration)
+
+func set_objective(text: String) -> void:
+	objective_label.visible = text != ""
+	objective_label.text = text
+
+func clear_world_labels() -> void:
+	for entry in _world_label_entries:
+		(entry["label"] as Label).queue_free()
+	_world_label_entries.clear()
+
+func update_enemies(enemies: Array[Enemy3D], cam: Camera3D, sub_vp: SubViewport, vp_container: SubViewportContainer) -> void:
+	_enemy_bar_rects.clear()
+	var boss: Enemy3D = null
+	var ratio := vp_container.size / Vector2(sub_vp.size).max(Vector2.ONE)
+	for e in enemies:
+		if not e.is_alive():
+			continue
+		if e.is_boss:
+			boss = e
+		elif e.hp < e.max_hp and not state.ui_open:
+			var wp := e.get_label_world_pos()
+			if not cam.is_position_behind(wp):
+				var p := cam.unproject_position(wp) * ratio
+				var w := 64.0 if e.is_elite else 40.0
+				_enemy_bar_rects.append([Rect2(p - Vector2(w * 0.5, 0.0), Vector2(w, 5.0)), float(e.hp) / float(e.max_hp), e.is_elite])
+	_enemy_bars.queue_redraw()
+	boss_panel.visible = boss != null and not state.ui_open
+	if boss != null:
+		boss_label.text = boss.display_name.to_upper()
+		boss_bar.max_value = boss.max_hp
+		boss_bar.value = boss.hp
+
 func register_world_label(node: Node3D, text: String, color: Color) -> void:
 	if _world_labels_layer == null:
 		return
@@ -298,11 +430,11 @@ func update_world_labels(cam: Camera3D, sub_vp: SubViewport, vp_container: SubVi
 	var scale_ratio := dst_size / sv_size
 
 	for entry in _world_label_entries:
-		var node: Node3D = entry["node"]
 		var lbl: Label = entry["label"]
-		if hide_all or not is_instance_valid(node) or not node.is_inside_tree():
+		if hide_all or not is_instance_valid(entry["node"]) or not (entry["node"] as Node3D).is_inside_tree():
 			lbl.visible = false
 			continue
+		var node: Node3D = entry["node"]
 
 		var world_pos: Vector3 = node.call("get_label_world_pos")
 		var dist := player_pos.distance_to(node.global_position)
@@ -424,10 +556,10 @@ func _make_icon_slot(icon_path: String, border_col: Color = Color(0.46, 0.38, 0.
 	frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 
 	var tr := TextureRect.new()
-	tr.custom_minimum_size = Vector2(26, 26)
+	tr.custom_minimum_size = Vector2(36, 36)
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tr.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	tr.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	if icon_path != "":
 		var tex := load(icon_path) as Texture2D
 		if tex != null:
@@ -679,6 +811,8 @@ func _rebuild_npc_body(npc: Npc3D) -> void:
 				modal_body.add_child(shb)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if state.ui_open and _active_modal == "":
+		return # another full-screen panel (world map) owns the input
 	if event.is_action_pressed("inventory"):
 		toggle_inventory()
 		get_viewport().set_input_as_handled()

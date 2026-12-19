@@ -5,6 +5,7 @@ signal attack_hit_check(origin: Vector3, dir: Vector3, reach: float, damage: int
 signal cannon_fired(origin: Vector3, dir: Vector3, damage: int, is_crit: bool)
 signal crossbow_fired(origin: Vector3, dir: Vector3, damage: int, is_crit: bool)
 signal camera_shake_requested(amount: float)
+signal died
 
 const WALK_SPEED: float = 4.6
 const RUN_SPEED: float = 6.9
@@ -28,6 +29,13 @@ var _anim_time: float = 0.0
 var _attack_hit_applied: bool = false
 var _cannon_shot_fired: bool = false
 var _crossbow_shot_fired: bool = false
+
+# Set every frame by Main according to the stage terrain (swamp, wind...)
+var speed_mult: float = 1.0
+var external_push: Vector3 = Vector3.ZERO
+var _invuln: float = 0.0
+var _hurt_flash: float = 0.0
+var _knock: Vector3 = Vector3.ZERO
 
 var _textures: Dictionary = {}
 var _frame_counts: Dictionary = {
@@ -56,6 +64,9 @@ func setup(game_state: GameStateData) -> void:
 	floor_snap_length = 0.55
 	floor_max_angle = deg_to_rad(46.0)
 	floor_stop_on_slope = true
+	# Own layer: enemies (mask 1) never body-block Guts, only the world does
+	collision_layer = 4
+	collision_mask = 1
 
 	# Capsule collider for smooth stepping over the 3D stone bridge arch
 	var col := CollisionShape3D.new()
@@ -125,6 +136,16 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_anim_time += delta
+	_invuln = maxf(0.0, _invuln - delta)
+	_hurt_flash = maxf(0.0, _hurt_flash - delta)
+	_knock = _knock.move_toward(Vector3.ZERO, 22.0 * delta)
+
+	if action_state == "dead":
+		velocity.x = 0.0
+		velocity.z = 0.0
+		velocity.y = velocity.y - GRAVITY * delta if not is_on_floor() else 0.0
+		move_and_slide()
+		return
 
 	# Passive stamina & rage decay
 	if state.rage_timer > 0.0:
@@ -234,8 +255,56 @@ func _physics_process(delta: float) -> void:
 		elif Input.is_action_just_pressed("rage"):
 			trigger_rage()
 
+	if action_state != "roll":
+		velocity.x *= speed_mult
+		velocity.z *= speed_mult
+	velocity.x += external_push.x + _knock.x
+	velocity.z += external_push.z + _knock.z
 	move_and_slide()
+	velocity.x -= external_push.x + _knock.x
+	velocity.z -= external_push.z + _knock.z
 	_update_animation(delta)
+
+func is_alive() -> bool:
+	return action_state != "dead"
+
+## Damage from enemies. Returns false when dodged (roll / post-hit invulnerability).
+func receive_hit(amount: int, from_pos: Vector3) -> bool:
+	if state == null or action_state in ["roll", "dead"] or _invuln > 0.0:
+		return false
+	_invuln = 0.55
+	var away := global_position - from_pos
+	away.y = 0.0
+	_knock = away.normalized() * 5.0
+	camera_shake_requested.emit(0.30)
+	_lose_hp(state.mitigate(amount))
+	state.add_fury(4.0)
+	return true
+
+## Terrain damage (lava): ignores armour, knockback and invulnerability frames.
+func receive_burn(amount: float) -> void:
+	if action_state != "dead":
+		_lose_hp(amount)
+
+func _lose_hp(amount: float) -> void:
+	state.hp = maxf(0.0, state.hp - amount)
+	_hurt_flash = 0.14
+	state.stats_changed.emit()
+	if state.hp <= 0.0:
+		action_state = "dead"
+		state.rage_timer = 0.0
+		rage_light.light_energy = 0.0
+		_apply_texture("hero_idle")
+		sprite.frame = 3
+		sprite.modulate = Color(0.55, 0.16, 0.18)
+		died.emit()
+
+func revive() -> void:
+	action_state = "idle"
+	velocity = Vector3.ZERO
+	_knock = Vector3.ZERO
+	_invuln = 1.0
+	sprite.modulate = Color.WHITE
 
 func trigger_roll(input_vec: Vector2) -> void:
 	if state.stamina < 18.0:
@@ -326,6 +395,12 @@ func trigger_rage() -> void:
 func _update_animation(_delta: float) -> void:
 	var raging := state.rage_timer > 0.0
 	sprite.flip_h = not facing_right
+	if _hurt_flash > 0.0:
+		sprite.modulate = Color(2.0, 0.55, 0.50)
+	elif _invuln > 0.0 and int(_anim_time * 18.0) % 2 == 0:
+		sprite.modulate = Color(1.0, 0.82, 0.82)
+	else:
+		sprite.modulate = Color.WHITE
 
 	match action_state:
 		"roll":

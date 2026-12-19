@@ -255,6 +255,16 @@ func spawn_crossbow_bolt(origin: Vector3, dir: Vector3, damage: int, is_crit: bo
 	pd.aoe = 0.75
 	_projectiles.append(pd)
 
+## Drops everything still flying when the stage changes.
+func clear_all() -> void:
+	for c in get_children():
+		c.queue_free()
+	_projectiles.clear()
+	_labels.clear()
+	_sprites.clear()
+	_slashes.clear()
+	_lights.clear()
+
 func _process(delta: float) -> void:
 	# Update projectiles
 	for i in range(_projectiles.size() - 1, -1, -1):
