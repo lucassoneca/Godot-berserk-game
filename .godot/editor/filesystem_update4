@@ -1,9 +1,4 @@
+res://scripts/GameState.gd
 res://scripts/Hud.gd
 res://scripts/Main.gd
-res://scripts/StageBuilder.gd
-res://scripts/StageDb.gd
 res://scripts/WorldMapPanel.gd
-res://scripts/EnemyDb.gd
-res://scripts/EnemyProjectile3D.gd
-res://scripts/VfxManager3D.gd
-res://scripts/Enemy3D.gd

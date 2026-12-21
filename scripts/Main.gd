@@ -16,6 +16,8 @@ var vignette_rect: ColorRect
 var world_env: WorldEnvironment
 var sun: DirectionalLight3D
 var map_panel: WorldMapPanel
+var journal_panel: JournalPanel
+var narrative_overlay: NarrativeOverlay
 var lantern: OmniLight3D # Guts carries a light inside dungeons
 
 # Midland stages
@@ -46,6 +48,11 @@ func _ready() -> void:
 		var key := InputEventKey.new()
 		key.physical_keycode = KEY_M
 		InputMap.action_add_event("world_map", key)
+	if not InputMap.has_action("journal"):
+		InputMap.add_action("journal")
+		var jkey := InputEventKey.new()
+		jkey.physical_keycode = KEY_L
+		InputMap.action_add_event("journal", jkey)
 
 	# 1) Core GameState
 	state = GameStateData.new()
@@ -130,7 +137,8 @@ func _ready() -> void:
 	map_panel = WorldMapPanel.new()
 	map_panel.name = "WorldMapPanel"
 	hud._ui_root.add_child(map_panel)
-	map_panel.setup(state, hud._make_plate_style(Color(0.08, 0.075, 0.095, 0.98), Color(0.54, 0.44, 0.33, 0.98), true))
+	var modal_plate := hud._make_plate_style(Color(0.08, 0.075, 0.095, 0.98), Color(0.54, 0.44, 0.33, 0.98), true)
+	map_panel.setup(state, modal_plate)
 	map_panel.travel_requested.connect(func(id: String):
 		map_panel.close()
 		travel_to(id)
@@ -140,8 +148,34 @@ func _ready() -> void:
 			map_panel.open(stage_id, not _in_combat())
 	)
 
+	journal_panel = JournalPanel.new()
+	journal_panel.name = "JournalPanel"
+	hud._ui_root.add_child(journal_panel)
+	journal_panel.setup(state, modal_plate)
+	journal_panel.open_map_requested.connect(func():
+		if not state.ui_open and player.is_alive():
+			map_panel.open(stage_id, not _in_combat())
+	)
+	journal_panel.replay_prologue_requested.connect(func(): _play_prologue(true))
+	journal_panel.new_game_requested.connect(_start_new_game)
+	hud.journal_requested.connect(func():
+		if not state.ui_open and player.is_alive():
+			journal_panel.open()
+	)
+
+	narrative_overlay = NarrativeOverlay.new()
+	narrative_overlay.name = "NarrativeOverlay"
+	hud._ui_root.add_child(narrative_overlay)
+	narrative_overlay.setup(state, modal_plate)
+	narrative_overlay.finished.connect(_on_narrative_finished)
+	state.epilogue_requested.connect(_play_epilogue)
+
 	# 11) Vale de Godo is the first stage; every other one is built on arrival
 	_load_stage(StageDb.HOME, "")
+	if not state.prologue_seen:
+		_play_prologue(false)
+	elif state.loaded_from_save:
+		state.toast_requested.emit("Progresso carregado — bem-vindo de volta ao Vale de Godo.", Color(0.68, 0.88, 0.98))
 
 func _setup_environment_and_sun() -> void:
 	world_env = WorldEnvironment.new()
@@ -246,7 +280,7 @@ func travel_to(id: String) -> void:
 	state.dungeon_atk_bonus = 0
 	run = DungeonRun.new(id, _rng.randi() % 1000000) if StageDb.is_dungeon(id) else null
 	_came_from = from
-	state.visited[id] = true
+	state.record_stage_visit(id)
 	_load_stage(id, from)
 	if id == StageDb.HOME:
 		hud.show_banner("Casa do Ferreiro", "Zona segura")
@@ -254,6 +288,41 @@ func travel_to(id: String) -> void:
 		hud.show_banner(StageDb.stage_name(id), "Dungeon  •  %d salas até o chefe" % (run.room_count() - 1), Color(1.0, 0.50, 0.42))
 	else:
 		hud.show_banner(StageDb.stage_name(id), String(StageDb.get_stage(id)["lore"]))
+	_try_stage_whisper(id)
+
+func _play_prologue(is_replay: bool) -> void:
+	narrative_overlay.open_slideshow("prologue_replay" if is_replay else "prologue", LoreDb.PROLOGUE_SLIDES, true)
+
+func _play_epilogue() -> void:
+	hud.close_modal()
+	narrative_overlay.open_slideshow("epilogue", LoreDb.EPILOGUE_SLIDES, true)
+
+func _on_narrative_finished(kind: String) -> void:
+	if kind == "prologue":
+		state.prologue_seen = true
+		state.save_game()
+		_try_stage_whisper(StageDb.HOME)
+	elif kind == "epilogue":
+		hud.show_banner("O Lutador Contra o Destino", "Você pode continuar explorando Midland e concluir os contratos restantes.", Color(0.96, 0.84, 0.50), 3.6)
+
+func _start_new_game() -> void:
+	hud.close_modal()
+	map_panel.close()
+	journal_panel.close()
+	run = null
+	state.reset_progress()
+	player.revive()
+	_load_stage(StageDb.HOME, "")
+	_play_prologue(false)
+
+func _try_stage_whisper(id: String) -> void:
+	if state.seen_whispers.has(id) or not LoreDb.REGION_WHISPERS.has(id):
+		return
+	state.seen_whispers[id] = true
+	state.save_game()
+	var w: Array = LoreDb.REGION_WHISPERS[id]
+	var accent := Color(0.62, 0.90, 0.98) if String(w[0]) == "Puck" else Color(0.96, 0.80, 0.48)
+	hud.show_whisper(String(w[0]), String(w[1]), accent, 4.8)
 
 func _enter_room(room: String) -> void:
 	run.advance(room)
@@ -410,6 +479,10 @@ func _spawn_next_wave() -> void:
 		var pos := b.find_enemy_spot(player.position, 9.5 if run == null else 6.0)
 		if entry[1] == "boss":
 			pos = Vector3(0.0, 0.25, -3.0)
+			var bid := String(entry[0])
+			if LoreDb.BOSS_INTROS.has(bid):
+				var intro: Array = LoreDb.BOSS_INTROS[bid]
+				hud.show_whisper(String(intro[0]), String(intro[1]), Color(0.98, 0.42, 0.36), 5.2)
 		_spawn_enemy(entry[0], entry[1], pos)
 
 func _spawn_enemy(id: String, rank: String, pos: Vector3) -> Enemy3D:
@@ -444,6 +517,7 @@ func _on_enemy_summon(boss: Enemy3D, minion: String, amount: int) -> void:
 func _on_enemy_died(e: Enemy3D) -> void:
 	enemies.erase(e)
 	state.add_gold(e.gold)
+	state.record_kill(e.enemy_id)
 	vfx.spawn_floating_text("+%d ouro" % e.gold, e.global_position + Vector3(0.0, 1.9, 0.0), Color(0.96, 0.80, 0.36))
 	if randf() < 0.14:
 		state.hp = minf(state.max_hp, state.hp + 18.0)
@@ -495,7 +569,7 @@ func _on_stage_cleared() -> void:
 	else:
 		var first := not state.cleared.has(stage_id)
 		var pay := (60 if run != null else 30) * tier
-		state.mark_cleared(stage_id)
+		state.record_stage_clear(stage_id)
 		state.add_gold(pay)
 		_give_loot(tier + (1 if run != null else 0), run != null, "Espólio da conquista")
 		if stage_id == StageDb.FINAL:
@@ -621,6 +695,9 @@ func _process(delta: float) -> void:
 		vmat.set_shader_parameter("rage_amount", clampf(state.rage_timer / 2.0, 0.0, 1.0))
 		var dread := clampf((45.0 - state.sanity) / 45.0, 0.0, 1.0)
 		vmat.set_shader_parameter("sanity_dread", dread)
+	if state.rage_timer > 0.0 and not state.unlocked_lore.has("cronica_fera_interior"):
+		state.unlock_lore("cronica_fera_interior", false)
+		state.save_game()
 
 	# Detect closest interactable NPC or Chest/Shrine
 	_update_interaction_focus()
@@ -673,6 +750,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	if event.is_action_pressed("world_map") and not state.ui_open and player.is_alive():
 		map_panel.open(stage_id, not _in_combat())
+		return
+
+	if event.is_action_pressed("journal") and not state.ui_open and player.is_alive():
+		journal_panel.open()
 		return
 
 	if event.is_action_pressed("interact") and not state.ui_open and player.is_alive():
@@ -755,6 +836,7 @@ func _on_prop_interacted(prop: HittableProp3D) -> void:
 		state.inventory_changed.emit()
 		state.toast_requested.emit("Baú aberto! +%d ouro e %s (%s)!" % [prop.gold_reward, loot["name"], String(loot["rarity"]).to_upper()], Color(0.96, 0.82, 0.42))
 	elif prop.prop_kind == "shrine":
+		state.unlock_lore("cronica_marca", false)
 		state.toast_requested.emit("A Marca do Sacrifício sangra diante do Altar...", Color(0.92, 0.32, 0.36))
 
 func _on_camera_shake(amount: float) -> void:

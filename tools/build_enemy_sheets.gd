@@ -12,19 +12,20 @@ const OUT_DIR := "res://assets/enemies/"
 
 const ZUMBI_GEN := BRAIN_DIR + "zumbi_spritesheet_4x2_1797712198796.jpg"
 const CAVALEIRO_GEN := BRAIN_DIR + "iron_knight_spritesheet_1797712197278.jpg"
+const INQUISIDOR_GEN := BRAIN_DIR + "inquisidor_spritesheet_1797867810068.jpg"
 
 func _initialize() -> void:
-	# 1) Pack Nano Banana 8-frame sheets for Zumbi and Cavaleiro
+	# 1) Pack Nano Banana 8-frame sheets for Zumbi, Cavaleiro, and Inquisidor (also used by Grao-Inquisidor)
 	_pack_chroma_grid("zumbi", ZUMBI_GEN, [0, 1, 2, 1, 4, 5, 6, 0], 148)
 	_pack_chroma_grid("cavaleiro", CAVALEIRO_GEN, [0, 1, 2, 3, 4, 5, 6, 7], 168)
+	_pack_chroma_grid("inquisidor", INQUISIDOR_GEN, [0, 1, 2, 1, 4, 5, 6, 0], 185)
 
-	# 2) Build 100% tear-free continuous-warp 8-frame walk + attack sheets for the remaining 14 mobs
+	# 2) Build 100% tear-free continuous-warp 8-frame walk + attack sheets for the remaining 13 mobs
 	_build_cao()
 	_build_cao_osso()
 	_build_gargula()
 	_build_cacador()
 	_build_bruxa()
-	_build_inquisidor()
 	_build_esgrimista()
 	_build_executor()
 	_build_serpente()

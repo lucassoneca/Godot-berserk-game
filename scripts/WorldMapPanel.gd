@@ -208,7 +208,7 @@ func setup(p_state: GameStateData, plate: StyleBoxFlat) -> void:
 	side.add_child(leg_panel)
 
 	_legend = Control.new()
-	_legend.custom_minimum_size = Vector2(0, 42)
+	_legend.custom_minimum_size = Vector2(0, 60)
 	_legend.draw.connect(_draw_legend)
 	leg_panel.add_child(_legend)
 
@@ -434,6 +434,16 @@ func _draw_markers() -> void:
 			var tri2 := PackedVector2Array([top + Vector2(-3.5, -5.0), top + Vector2(3.5, -5.0), top + Vector2(0.0, -1.2)])
 			_markers.draw_colored_polygon(tri2, C_HERE)
 
+		# Pulsing golden quest beacon on pins targeted by active quests
+		var stage_quests := state.get_stage_quest_titles(id)
+		if not stage_quests.is_empty():
+			var qr := 15.5 + pulse_t * 4.2
+			_markers.draw_arc(pos, qr, 0.0, TAU, 24, Color(1.0, 0.84, 0.28, 0.72 * (1.0 - pulse_t * 0.45)), 2.2, true)
+			var qp := pos + Vector2(-10.5 * scale_f, -10.5 * scale_f)
+			_markers.draw_circle(qp, 6.2, Color(0.06, 0.04, 0.02, 0.96))
+			_markers.draw_circle(qp, 4.9, Color(0.98, 0.78, 0.22, 1.0))
+			_markers.draw_string(font, qp + Vector2(-2.2, 3.6), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.08, 0.04, 0.02))
+
 	# Floating crisp hover pill so user always knows which pin they are pointing at
 	if _hovered != "":
 		var pos := Vector2(StageDb.get_stage(_hovered)["pin"]) * MAP_SIZE
@@ -468,12 +478,13 @@ func _draw_seals() -> void:
 func _draw_legend() -> void:
 	var font := ThemeDB.fallback_font
 	var items := [
-		["circle", C_HERE, "Você está aqui", Vector2(8, 11)],
-		["circle", C_CLEARED, "Conquistada", Vector2(126, 11)],
-		["circle", C_OPEN, "Aberta", Vector2(236, 11)],
-		["diamond", C_CRIMSON, "Dungeon", Vector2(8, 31)],
-		["circle", C_LOCKED, "Inexplorada", Vector2(126, 31)],
-		["diamond", C_SEALED, "Selada", Vector2(236, 31)],
+		["circle", C_HERE, "Você está aqui", Vector2(8, 10)],
+		["circle", C_CLEARED, "Conquistada", Vector2(126, 10)],
+		["circle", C_OPEN, "Aberta", Vector2(236, 10)],
+		["diamond", C_CRIMSON, "Dungeon", Vector2(8, 30)],
+		["circle", C_LOCKED, "Inexplorada", Vector2(126, 30)],
+		["diamond", C_SEALED, "Selada", Vector2(236, 30)],
+		["quest", Color(0.98, 0.78, 0.22), "Objetivo de missão ativa", Vector2(8, 50)],
 	]
 	for item in items:
 		var shape: String = item[0]
@@ -483,6 +494,10 @@ func _draw_legend() -> void:
 		if shape == "diamond":
 			_legend.draw_colored_polygon(_diamond_poly(p, 6.0), Color(0.06, 0.03, 0.04, 1.0))
 			_legend.draw_colored_polygon(_diamond_poly(p, 4.4), col)
+		elif shape == "quest":
+			_legend.draw_circle(p, 6.0, Color(0.06, 0.04, 0.02, 1.0))
+			_legend.draw_circle(p, 4.8, col)
+			_legend.draw_string(font, p + Vector2(-2.2, 3.6), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.08, 0.04, 0.02))
 		else:
 			_legend.draw_circle(p, 5.5, Color(0.06, 0.05, 0.05, 1.0))
 			_legend.draw_circle(p, 4.0, col)
@@ -572,6 +587,38 @@ func _select(id: String) -> void:
 
 	# Lore
 	_line(String(st["lore"]), 13, C_TEXT)
+
+	# Active Quest Objective Callout for this stage
+	var stage_quests := state.get_stage_quest_titles(id)
+	if not stage_quests.is_empty():
+		var qbox := PanelContainer.new()
+		var qsb := StyleBoxFlat.new()
+		qsb.bg_color = Color(0.16, 0.12, 0.06, 0.94)
+		qsb.border_color = Color(0.94, 0.76, 0.34, 0.95)
+		qsb.set_border_width_all(1)
+		qsb.border_width_left = 3
+		qsb.set_corner_radius_all(3)
+		qsb.set_content_margin_all(8)
+		qbox.add_theme_stylebox_override("panel", qsb)
+		_info.add_child(qbox)
+
+		var qvb := VBoxContainer.new()
+		qvb.add_theme_constant_override("separation", 2)
+		qbox.add_child(qvb)
+
+		var qhdr := Label.new()
+		qhdr.text = "★ OBJETIVO DE MISSÃO ATIVA"
+		qhdr.add_theme_font_size_override("font_size", 10)
+		qhdr.add_theme_color_override("font_color", C_GOLD)
+		qvb.add_child(qhdr)
+
+		for qt in stage_quests:
+			var ql := Label.new()
+			ql.text = "• " + qt
+			ql.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			ql.add_theme_font_size_override("font_size", 12)
+			ql.add_theme_color_override("font_color", Color(0.99, 0.92, 0.74))
+			qvb.add_child(ql)
 
 	# Threats & Boss / Champion card
 	if tier > 0:

@@ -2,6 +2,7 @@ extends CanvasLayer
 class_name BerserkHud
 
 signal map_requested
+signal journal_requested
 
 var state: GameStateData
 
@@ -38,14 +39,25 @@ var _fade: ColorRect
 var _enemy_bars: Control
 var _enemy_bar_rects: Array[Array] = [] # [Rect2, ratio, elite]
 var _banner_tween: Tween
+var _journal_btn: Button
+var _tracker_box: VBoxContainer
+var _tracker_rule: ColorRect
+var _tracker_title: Label
+var _tracker_body: Label
+var _whisper_panel: PanelContainer
+var _whisper_speaker: Label
+var _whisper_text: Label
+var _whisper_tween: Tween
 
 func setup(game_state: GameStateData) -> void:
 	state = game_state
 	state.stats_changed.connect(_refresh_bars)
 	state.inventory_changed.connect(_refresh_open_modal)
+	state.quests_changed.connect(_on_quests_changed)
 	state.toast_requested.connect(show_toast)
 	_build_ui()
 	_refresh_bars()
+	_refresh_quest_tracker()
 
 func _make_plate_style(
 	bg_col: Color = Color(0.08, 0.075, 0.095, 0.90),
@@ -142,12 +154,12 @@ func _build_ui() -> void:
 	ammo_label.add_theme_color_override("font_color", Color(0.78, 0.80, 0.84))
 	tl_vb.add_child(ammo_label)
 
-	# 2) Top-Right Zone & Performance Plate (consistent forged-iron bronze border)
+	# 2) Top-Right Zone, Performance & Active Quest Tracker Plate
 	var top_right := PanelContainer.new()
 	top_right.anchor_left = 1.0
 	top_right.anchor_right = 1.0
 	top_right.grow_horizontal = Control.GROW_DIRECTION_BEGIN # long stage names widen to the left
-	top_right.offset_left = -286
+	top_right.offset_left = -336
 	top_right.offset_right = -18
 	top_right.offset_top = 18
 	top_right.add_theme_stylebox_override("panel", _make_plate_style(Color(0.08, 0.075, 0.095, 0.90), Color(0.50, 0.41, 0.31, 0.95), true))
@@ -179,7 +191,7 @@ func _build_ui() -> void:
 	tr_vb.add_child(objective_label)
 
 	var btn_row := HBoxContainer.new()
-	btn_row.add_theme_constant_override("separation", 6)
+	btn_row.add_theme_constant_override("separation", 5)
 	tr_vb.add_child(btn_row)
 
 	var map_btn := Button.new()
@@ -189,12 +201,40 @@ func _build_ui() -> void:
 	map_btn.pressed.connect(func(): map_requested.emit())
 	btn_row.add_child(map_btn)
 
+	_journal_btn = Button.new()
+	_journal_btn.text = "Diário [L]"
+	_journal_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_journal_btn.focus_mode = Control.FOCUS_NONE
+	_journal_btn.pressed.connect(func(): journal_requested.emit())
+	btn_row.add_child(_journal_btn)
+
 	var inv_btn := Button.new()
-	inv_btn.text = "Inventário [I]"
+	inv_btn.text = "Mochila [I]"
 	inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	inv_btn.focus_mode = Control.FOCUS_NONE
 	inv_btn.pressed.connect(toggle_inventory)
 	btn_row.add_child(inv_btn)
+
+	_tracker_rule = _make_crimson_rule()
+	tr_vb.add_child(_tracker_rule)
+
+	_tracker_box = VBoxContainer.new()
+	_tracker_box.add_theme_constant_override("separation", 2)
+	tr_vb.add_child(_tracker_box)
+
+	_tracker_title = Label.new()
+	_tracker_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tracker_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tracker_title.add_theme_font_size_override("font_size", 12)
+	_tracker_title.add_theme_color_override("font_color", Color(0.96, 0.84, 0.50))
+	_tracker_box.add_child(_tracker_title)
+
+	_tracker_body = Label.new()
+	_tracker_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tracker_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tracker_body.add_theme_font_size_override("font_size", 11)
+	_tracker_body.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
+	_tracker_box.add_child(_tracker_body)
 
 	# 3) Bottom-Center Contextual Interaction Prompt
 	prompt_panel = PanelContainer.new()
@@ -222,8 +262,8 @@ func _build_ui() -> void:
 	controls_panel.anchor_right = 0.5
 	controls_panel.anchor_top = 1.0
 	controls_panel.anchor_bottom = 1.0
-	controls_panel.offset_left = -480
-	controls_panel.offset_right = 480
+	controls_panel.offset_left = -530
+	controls_panel.offset_right = 530
 	controls_panel.offset_top = -46
 	controls_panel.offset_bottom = -12
 	controls_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.06, 0.06, 0.08, 0.84), Color(0.42, 0.35, 0.27, 0.90), false))
@@ -231,9 +271,9 @@ func _build_ui() -> void:
 
 	var ctrl_lbl := Label.new()
 	ctrl_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ctrl_lbl.add_theme_font_size_override("font_size", 12)
+	ctrl_lbl.add_theme_font_size_override("font_size", 11)
 	ctrl_lbl.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
-	ctrl_lbl.text = "[WASD] Mover  |  [Shift] Correr  |  [Espaço] Rolar  |  [Click/J] Combo 4x  |  [C] Canhão  |  [K] Besta  |  [Q] Fúria  |  [E] Interagir  |  [I] Mochila  |  [M] Mapa  |  [F2] Pixel"
+	ctrl_lbl.text = "[WASD] Mover  |  [Shift] Correr  |  [Espaço] Rolar  |  [Click/J] Combo  |  [C] Canhão  |  [K] Besta  |  [Q] Fúria  |  [E] Interagir  |  [I] Mochila  |  [L] Diário  |  [M] Mapa  |  [F2] Pixel"
 	controls_panel.add_child(ctrl_lbl)
 
 	# 5) Toast Notification Stack
@@ -260,10 +300,10 @@ func _build_ui() -> void:
 	modal_panel.anchor_right = 0.5
 	modal_panel.anchor_top = 0.5
 	modal_panel.anchor_bottom = 0.5
-	modal_panel.offset_left = -350
-	modal_panel.offset_right = 350
-	modal_panel.offset_top = -240
-	modal_panel.offset_bottom = 240
+	modal_panel.offset_left = -390
+	modal_panel.offset_right = 390
+	modal_panel.offset_top = -275
+	modal_panel.offset_bottom = 275
 	modal_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.08, 0.075, 0.095, 0.97), Color(0.54, 0.44, 0.33, 0.98), true))
 	modal_backdrop.add_child(modal_panel)
 
@@ -342,6 +382,40 @@ func _build_stage_widgets() -> void:
 	boss_bar = _make_bar(Color(0.80, 0.10, 0.14), 12)
 	vb.add_child(boss_bar)
 
+	# Atmospheric non-blocking whisper / boss-intro subtitle strip
+	_whisper_panel = PanelContainer.new()
+	_whisper_panel.anchor_left = 0.5
+	_whisper_panel.anchor_right = 0.5
+	_whisper_panel.anchor_top = 1.0
+	_whisper_panel.anchor_bottom = 1.0
+	_whisper_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_whisper_panel.offset_left = -350
+	_whisper_panel.offset_right = 350
+	_whisper_panel.offset_top = -232
+	_whisper_panel.offset_bottom = -168
+	_whisper_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_panel.modulate.a = 0.0
+	_whisper_panel.visible = false
+	_whisper_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.06, 0.05, 0.08, 0.90), Color(0.64, 0.48, 0.32, 0.92), true))
+	_ui_root.add_child(_whisper_panel)
+	var wvb := VBoxContainer.new()
+	wvb.add_theme_constant_override("separation", 2)
+	wvb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_panel.add_child(wvb)
+	_whisper_speaker = Label.new()
+	_whisper_speaker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_whisper_speaker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_speaker.add_theme_font_size_override("font_size", 11)
+	_whisper_speaker.add_theme_color_override("font_color", Color(0.96, 0.80, 0.48))
+	wvb.add_child(_whisper_speaker)
+	_whisper_text = Label.new()
+	_whisper_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_whisper_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_whisper_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_whisper_text.add_theme_font_size_override("font_size", 13)
+	_whisper_text.add_theme_color_override("font_color", Color(0.92, 0.89, 0.82))
+	wvb.add_child(_whisper_text)
+
 	_banner_title = Label.new()
 	_banner_sub = Label.new()
 	for spec: Array in [[_banner_title, 40, -150, -96, Color(0.96, 0.88, 0.70)], [_banner_sub, 16, -92, -64, Color(0.82, 0.76, 0.68)]]:
@@ -380,6 +454,73 @@ func show_banner(title: String, subtitle: String, color: Color = Color(0.96, 0.8
 	_banner_tween.tween_interval(hold)
 	_banner_tween.tween_property(_banner_title, "modulate:a", 0.0, 0.6)
 	_banner_tween.parallel().tween_property(_banner_sub, "modulate:a", 0.0, 0.6)
+
+func show_whisper(speaker: String, text: String, accent: Color = Color(0.96, 0.82, 0.50), hold: float = 4.6) -> void:
+	if _whisper_panel == null or text == "":
+		return
+	if _whisper_tween != null:
+		_whisper_tween.kill()
+	_whisper_speaker.text = speaker.to_upper()
+	_whisper_speaker.add_theme_color_override("font_color", accent)
+	_whisper_text.text = text
+	_whisper_panel.add_theme_stylebox_override("panel", _make_plate_style(Color(0.06, 0.05, 0.08, 0.92), accent.darkened(0.22), true))
+	_whisper_panel.visible = true
+	_whisper_panel.modulate.a = 0.0
+	_whisper_tween = create_tween()
+	_whisper_tween.tween_property(_whisper_panel, "modulate:a", 1.0, 0.30)
+	_whisper_tween.tween_interval(hold)
+	_whisper_tween.tween_property(_whisper_panel, "modulate:a", 0.0, 0.55)
+	_whisper_tween.tween_callback(func(): _whisper_panel.visible = false)
+
+func _on_quests_changed() -> void:
+	_refresh_quest_tracker()
+	_refresh_open_modal()
+
+func _refresh_quest_tracker() -> void:
+	if _tracker_box == null or state == null:
+		return
+	var has_notif := state.has_journal_notification()
+	if _journal_btn != null:
+		_journal_btn.text = "Diário [L] •" if has_notif else "Diário [L]"
+		_journal_btn.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42) if has_notif else Color(0.92, 0.85, 0.70))
+
+	var qid := state.tracked_quest_id
+	if qid == "" and not state.active_quests.is_empty():
+		qid = state.active_quests[0]
+
+	if qid != "" and state.active_quests.has(qid):
+		var q := QuestDb.get_quest(qid)
+		_tracker_rule.visible = true
+		_tracker_box.visible = true
+		_tracker_title.text = "★ " + String(q["title"])
+		if state.is_quest_ready(qid):
+			var who := QuestDb.npc_display_name(String(q["turn_in"]))
+			_tracker_body.text = "✓ Pronta! Volte a %s no Vale [?]" % who
+			_tracker_body.add_theme_color_override("font_color", Color(0.54, 0.94, 0.62))
+		else:
+			var lines: Array[String] = []
+			for obj: Dictionary in q.get("objectives", []):
+				var need := int(obj.get("count", 1))
+				var cur := state.get_objective_progress(qid, obj)
+				var done := cur >= need
+				var s := ("✓ " if done else "• ") + String(obj["label"])
+				if need > 1:
+					s += " (%d/%d)" % [cur, need]
+				lines.append(s)
+			_tracker_body.text = "\n".join(lines)
+			_tracker_body.add_theme_color_override("font_color", Color(0.84, 0.80, 0.72))
+		return
+
+	var next_main := state.get_next_available_main_quest()
+	if not next_main.is_empty():
+		_tracker_rule.visible = true
+		_tracker_box.visible = true
+		_tracker_title.text = String(next_main["title"])
+		_tracker_body.text = "• Fale com %s no Vale de Godo [!]" % QuestDb.npc_display_name(String(next_main["giver"]))
+		_tracker_body.add_theme_color_override("font_color", Color(0.68, 0.86, 0.98))
+	else:
+		_tracker_rule.visible = false
+		_tracker_box.visible = false
 
 ## The new stage is revealed from black.
 func fade_in(duration: float = 0.55) -> void:
@@ -462,9 +603,22 @@ func update_world_labels(cam: Camera3D, sub_vp: SubViewport, vp_container: SubVi
 		if screen_pos.x < 36.0 or screen_pos.x > dst_size.x - 36.0 or screen_pos.y < 24.0 or screen_pos.y > dst_size.y - 60.0:
 			lbl.visible = false
 			continue
-		if (screen_pos.x < 335.0 and screen_pos.y < 185.0) or (screen_pos.x > dst_size.x - 305.0 and screen_pos.y < 125.0):
+		if (screen_pos.x < 335.0 and screen_pos.y < 185.0) or (screen_pos.x > dst_size.x - 355.0 and screen_pos.y < 215.0):
 			lbl.visible = false
 			continue
+
+		if node is Npc3D and state != null:
+			var npc := node as Npc3D
+			var marker := state.get_npc_marker(npc.npc_id)
+			if marker == "[?]":
+				lbl.text = "[?] " + npc.display_name
+				lbl.add_theme_color_override("font_color", Color(0.52, 0.96, 0.62))
+			elif marker == "[!]":
+				lbl.text = "[!] " + npc.display_name
+				lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.36))
+			else:
+				lbl.text = npc.display_name
+				lbl.add_theme_color_override("font_color", npc.get_label_color())
 
 		var alpha := clampf(1.0 - maxf(0.0, dist - 12.5) / 4.0, 0.0, 1.0)
 		var sz := lbl.get_minimum_size()
@@ -620,17 +774,24 @@ func set_prompt(text: String) -> void:
 	prompt_label.text = text
 
 func show_toast(message: String, color: Color = Color(0.95, 0.85, 0.62)) -> void:
+	while toast_box.get_child_count() >= 3:
+		var oldest := toast_box.get_child(0)
+		toast_box.remove_child(oldest)
+		oldest.queue_free()
 	var p := PanelContainer.new()
-	p.add_theme_stylebox_override("panel", _make_plate_style(Color(0.08, 0.07, 0.09, 0.92), color, false))
+	var sb := _make_plate_style(Color(0.08, 0.07, 0.09, 0.92), color, false)
+	sb.content_margin_top = 4
+	sb.content_margin_bottom = 4
+	p.add_theme_stylebox_override("panel", sb)
 	var lbl := Label.new()
 	lbl.text = message
 	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 13)
+	lbl.add_theme_font_size_override("font_size", 12)
 	lbl.add_theme_color_override("font_color", color)
 	p.add_child(lbl)
 	toast_box.add_child(p)
 
-	var tween := create_tween()
+	var tween := p.create_tween()
 	tween.tween_interval(2.6)
 	tween.tween_property(p, "modulate:a", 0.0, 0.45)
 	tween.tween_callback(p.queue_free)
@@ -654,9 +815,10 @@ func open_npc(npc: Npc3D) -> void:
 	_active_modal = "npc"
 	_active_npc = npc
 	state.ui_open = true
+	state.record_npc_talk(npc.npc_id)
 	modal_backdrop.visible = true
 	modal_title.text = "%s — %s" % [npc.display_name.to_upper(), npc.role_title]
-	modal_subtitle.text = "Ouro disponível: %d" % state.gold
+	modal_subtitle.text = "Ouro disponível: %d  •  Ato %d de 6" % [state.gold, mini(6, state.get_current_act())]
 	_rebuild_npc_body(npc)
 
 func close_modal() -> void:
@@ -743,15 +905,158 @@ func _rebuild_inventory_body() -> void:
 		hb.add_child(sell_btn)
 		modal_body.add_child(hb)
 
+func _make_quest_card(border_col: Color, bg_col: Color) -> PanelContainer:
+	var card := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg_col
+	sb.border_color = border_col
+	sb.set_border_width_all(1)
+	sb.border_width_left = 4
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	card.add_theme_stylebox_override("panel", sb)
+	return card
+
+func _quest_reward_summary(q: Dictionary) -> String:
+	var rew: Dictionary = q.get("rewards", {})
+	var parts: Array[String] = []
+	if int(rew.get("gold", 0)) > 0:
+		parts.append("+%d ouro" % int(rew["gold"]))
+	if int(rew.get("cannon_ammo", 0)) > 0:
+		parts.append("+%d Canhão" % int(rew["cannon_ammo"]))
+	if int(rew.get("crossbow_ammo", 0)) > 0:
+		parts.append("+%d Virotes" % int(rew["crossbow_ammo"]))
+	var gear = rew.get("gear", null)
+	if gear is Dictionary and not gear.is_empty():
+		parts.append("%s (%s)" % [String(gear["name"]), _rarity_label_pt(String(gear["rarity"]))])
+	if bool(rew.get("full_restore", false)):
+		parts.append("Cura + Sanidade 100%")
+	return "Recompensa: " + ", ".join(parts) if not parts.is_empty() else ""
+
 func _rebuild_npc_body(npc: Npc3D) -> void:
 	_clear_modal_body()
 
+	var dynamic_speech := LoreDb.get_npc_speech(npc.npc_id, state.get_current_act())
 	var speech := Label.new()
-	speech.text = "\"%s\"" % npc.greeting
+	speech.text = "\"%s\"" % (dynamic_speech if dynamic_speech != "" else npc.greeting)
 	speech.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	speech.add_theme_font_size_override("font_size", 14)
 	speech.add_theme_color_override("font_color", Color(0.92, 0.89, 0.82))
 	modal_body.add_child(speech)
+
+	# Quests section: Ready to claim -> Available to accept -> In progress
+	var npc_q := state.get_npc_quests(npc.npc_id)
+	var ready_list: Array = npc_q["ready"]
+	var avail_list: Array = npc_q["available"]
+	var prog_list: Array = npc_q["in_progress"]
+
+	for qid_v in ready_list:
+		var qid := String(qid_v)
+		var q := QuestDb.get_quest(qid)
+		var card := _make_quest_card(Color(0.46, 0.88, 0.56, 0.95), Color(0.06, 0.12, 0.08, 0.94))
+		modal_body.add_child(card)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 5)
+		card.add_child(vb)
+
+		var hdr := Label.new()
+		hdr.text = "[?] MISSÃO CONCLUÍDA — %s" % String(q["title"])
+		hdr.add_theme_font_size_override("font_size", 13)
+		hdr.add_theme_color_override("font_color", Color(0.56, 0.96, 0.64))
+		vb.add_child(hdr)
+
+		var dl := Label.new()
+		dl.text = "\"%s\"" % String(q["complete_dialogue"])
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 12)
+		dl.add_theme_color_override("font_color", Color(0.90, 0.88, 0.82))
+		vb.add_child(dl)
+
+		var rw_txt := _quest_reward_summary(q)
+		if rw_txt != "":
+			var rl := Label.new()
+			rl.text = rw_txt
+			rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rl.add_theme_font_size_override("font_size", 11)
+			rl.add_theme_color_override("font_color", Color(0.96, 0.84, 0.48))
+			vb.add_child(rl)
+
+		var claim_btn := Button.new()
+		claim_btn.text = "Concluir Missão e Receber Recompensa"
+		claim_btn.pressed.connect(func(): state.claim_quest(qid))
+		vb.add_child(claim_btn)
+
+	for qid_v in avail_list:
+		var qid := String(qid_v)
+		var q := QuestDb.get_quest(qid)
+		var is_main := String(q["kind"]) == "main"
+		var card := _make_quest_card(Color(0.88, 0.24, 0.24, 0.95) if is_main else Color(0.84, 0.66, 0.34, 0.95), Color(0.12, 0.07, 0.08, 0.94) if is_main else Color(0.10, 0.09, 0.08, 0.94))
+		modal_body.add_child(card)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 5)
+		card.add_child(vb)
+
+		var hdr := Label.new()
+		hdr.text = "[!] %s — %s" % ["CAMPANHA PRINCIPAL" if is_main else "CONTRATO SECUNDÁRIO", String(q["title"])]
+		hdr.add_theme_font_size_override("font_size", 13)
+		hdr.add_theme_color_override("font_color", Color(1.0, 0.86, 0.42))
+		vb.add_child(hdr)
+
+		var dl := Label.new()
+		dl.text = "\"%s\"" % String(q["offer_dialogue"])
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 12)
+		dl.add_theme_color_override("font_color", Color(0.90, 0.87, 0.80))
+		vb.add_child(dl)
+
+		var objs: Array[String] = []
+		for obj: Dictionary in q.get("objectives", []):
+			objs.append("• " + String(obj["label"]))
+		var ol := Label.new()
+		ol.text = "\n".join(objs)
+		ol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ol.add_theme_font_size_override("font_size", 11)
+		ol.add_theme_color_override("font_color", Color(0.74, 0.84, 0.96))
+		vb.add_child(ol)
+
+		var rw_txt := _quest_reward_summary(q)
+		if rw_txt != "":
+			var rl := Label.new()
+			rl.text = rw_txt
+			rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rl.add_theme_font_size_override("font_size", 11)
+			rl.add_theme_color_override("font_color", Color(0.95, 0.80, 0.44))
+			vb.add_child(rl)
+
+		var acc_btn := Button.new()
+		acc_btn.text = "Aceitar Missão"
+		acc_btn.pressed.connect(func(): state.accept_quest(qid))
+		vb.add_child(acc_btn)
+
+	for qid_v in prog_list:
+		var qid := String(qid_v)
+		var q := QuestDb.get_quest(qid)
+		var card := _make_quest_card(Color(0.46, 0.40, 0.32, 0.85), Color(0.08, 0.08, 0.10, 0.90))
+		modal_body.add_child(card)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 3)
+		card.add_child(vb)
+
+		var hdr := Label.new()
+		hdr.text = "EM ANDAMENTO — %s" % String(q["title"])
+		hdr.add_theme_font_size_override("font_size", 12)
+		hdr.add_theme_color_override("font_color", Color(0.84, 0.78, 0.64))
+		vb.add_child(hdr)
+
+		var dl := Label.new()
+		dl.text = "\"%s\"" % String(q["progress_dialogue"])
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.add_theme_font_size_override("font_size", 11)
+		dl.add_theme_color_override("font_color", Color(0.74, 0.72, 0.68))
+		vb.add_child(dl)
 
 	if npc.npc_id == "casca":
 		var rest_btn := Button.new()
